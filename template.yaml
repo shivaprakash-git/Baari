@@ -1,0 +1,448 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Baari 3.0 — Hospital Visit Intelligence & Coordination Platform (cost-optimised).
+  Single-table DynamoDB (provisioned 2/2, GSI1 1/1), HTTP API (5 RPS / 10 burst),
+  private S3 documents bucket (SSE-S3), SQS + DLQ for Pulse reports,
+  Step Functions Standard for Visit Journey (<=20 transitions/visit),
+  EventBridge Scheduler (15m Pulse freshness + hourly cold-night 16:00-23:00 IST),
+  CloudWatch log retention (7d dev / 14d prod). No Location Service, NAT, WAF, EC2, RDS, or CMK.
+
+Parameters:
+  StageName:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, prod]
+    Description: Deployment stage name.
+
+  AllowedOrigins:
+    Type: CommaDelimitedList
+    Default: http://localhost:5173
+    Description: Comma-separated CORS allowed origins (e.g. Amplify app URL).
+
+  SmsEnabled:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: Keep false unless DLT, sandbox verification, and monthly SMS budget are approved.
+
+  SnsSmsMonthlyLimit:
+    Type: Number
+    Default: 0
+    Description: Hard application-level monthly SMS cap (0 when disabled).
+
+  SigningSecret:
+    Type: String
+    NoEcho: true
+    MinLength: 16
+    Description: Secret used to sign 24h HMAC operator bearer tokens (inject via parameter override).
+
+  ContentAdminTokenHash:
+    Type: String
+    NoEcho: true
+    Default: ''
+    Description: Optional salted scrypt hash for Baari Ready content-admin role (distinct from operator PIN).
+
+  WeatherLat:
+    Type: String
+    Default: '28.5672'
+  WeatherLon:
+    Type: String
+    Default: '77.2100'
+
+Conditions:
+  IsProd: !Equals [!Ref StageName, prod]
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Architectures: [arm64]
+    MemorySize: 256
+    Timeout: 10
+    Tags:
+      Project: Baari
+      Environment: !Ref StageName
+      Owner: team
+    Environment:
+      Variables:
+        TABLE_NAME: !Ref BaariTable
+        STORAGE_ADAPTER: dynamo
+        DOCUMENTS_BUCKET: !Ref BaariDocumentsBucket
+        PULSE_QUEUE_URL: !Ref PulseReportsQueue
+        SMS_ENABLED: !Ref SmsEnabled
+        SNS_SMS_ENABLED: !Ref SmsEnabled
+        SNS_SMS_MONTHLY_LIMIT: !Ref SnsSmsMonthlyLimit
+        SIGNING_SECRET: !Ref SigningSecret
+        CONTENT_ADMIN_HASH: !Ref ContentAdminTokenHash
+        WEATHER_LAT: !Ref WeatherLat
+        WEATHER_LON: !Ref WeatherLon
+        STAGE: !Ref StageName
+        PULSE_MAX_REPORTS_PER_MONTH: '3000'
+        PULSE_MAX_REPORTS_PER_CLIENT_PER_HOUR: '3'
+        PASSPORT_MAX_VISITS_PER_MONTH: '100'
+        PASSPORT_MAX_TRANSITIONS_PER_VISIT: '20'
+        READY_MAX_DOCUMENT_UPLOADS_PER_MONTH: '20'
+        READY_MAX_DOCUMENT_SIZE_MB: '5'
+        SQS_MAX_PROCESSED_JOBS_PER_MONTH: '10000'
+
+Resources:
+  # Single-table DynamoDB: "baari" (provisioned 2/2, GSI1 1/1, within Free Tier allowance)
+  BaariTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: baari
+      BillingMode: PROVISIONED
+      ProvisionedThroughput:
+        ReadCapacityUnits: 2
+        WriteCapacityUnits: 2
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+          ProvisionedThroughput:
+            ReadCapacityUnits: 1
+            WriteCapacityUnits: 1
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: !If [IsProd, true, false]
+      Tags:
+        - Key: Project
+          Value: Baari
+        - Key: Environment
+          Value: !Ref StageName
+        - Key: Owner
+          Value: team
+
+  # Private S3 bucket for Baari Ready approved public hospital documents (SSE-S3, zero CMK cost)
+  BaariDocumentsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub baari-ready-docs-${AWS::AccountId}-${StageName}
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireNoncurrentOrStaleTemp
+            Status: Enabled
+            Prefix: tmp/
+            ExpirationInDays: 7
+      Tags:
+        - Key: Project
+          Value: Baari
+        - Key: Environment
+          Value: !Ref StageName
+        - Key: Owner
+          Value: team
+
+  # SQS Dead-Letter Queue for failed Pulse observations
+  PulseReportsDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub baari-pulse-reports-dlq-${StageName}
+      MessageRetentionPeriod: 604800
+      Tags:
+        - Key: Project
+          Value: Baari
+        - Key: Environment
+          Value: !Ref StageName
+        - Key: Owner
+          Value: team
+
+  # SQS Standard queue for asynchronous Pulse report processing (long polling 20s, visibility > 6x timeout)
+  PulseReportsQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub baari-pulse-reports-${StageName}
+      ReceiveMessageWaitTimeSeconds: 20
+      VisibilityTimeout: 180
+      MessageRetentionPeriod: 86400
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt PulseReportsDLQ.Arn
+        maxReceiveCount: 3
+      Tags:
+        - Key: Project
+          Value: Baari
+        - Key: Environment
+          Value: !Ref StageName
+        - Key: Owner
+          Value: team
+
+  # HTTP API Gateway with conservative cost-control throttling (5 RPS / 10 burst)
+  BaariHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: $default
+      CorsConfiguration:
+        AllowOrigins: !Ref AllowedOrigins
+        AllowHeaders:
+          - Content-Type
+          - Authorization
+        AllowMethods:
+          - GET
+          - POST
+          - PATCH
+          - DELETE
+          - OPTIONS
+        MaxAge: 600
+      DefaultRouteSettings:
+        ThrottlingRateLimit: 5
+        ThrottlingBurstLimit: 10
+
+  # CloudWatch Log Groups with bounded retention (7d dev / 14d prod)
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${ApiFunction}
+      RetentionInDays: !If [IsProd, 14, 7]
+
+  PulseWorkerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${PulseWorkerFunction}
+      RetentionInDays: !If [IsProd, 14, 7]
+
+  SchedulerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${SchedulerFunction}
+      RetentionInDays: !If [IsProd, 14, 7]
+
+  PassportWorkerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${PassportWorkerFunction}
+      RetentionInDays: !If [IsProd, 14, 7]
+
+  # Main API Lambda
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: node22
+        Format: esm
+        OutExtension:
+          - .js=.mjs
+        Sourcemap: true
+        EntryPoints:
+          - api/src/handler.ts
+    Properties:
+      CodeUri: .
+      Handler: handler.handler
+      ReservedConcurrentExecutions: 2
+      Description: Baari 3.0 HTTP API router Lambda
+      Environment:
+        Variables:
+          VISIT_WORKFLOW_ARN: !Ref VisitJourneyStateMachine
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref BaariTable
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt PulseReportsQueue.QueueName
+        - Statement:
+            - Sid: ReadyDocumentsAccess
+              Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:PutObject
+              Resource: !Sub ${BaariDocumentsBucket.Arn}/*
+            - Sid: VisitJourneyControl
+              Effect: Allow
+              Action:
+                - states:StartExecution
+                - states:SendTaskSuccess
+                - states:SendTaskFailure
+              Resource:
+                - !Ref VisitJourneyStateMachine
+                - !Sub arn:aws:states:${AWS::Region}:${AWS::AccountId}:execution:baari-visit-journey-${StageName}:*
+            - Sid: AllowSnsSmsPublish
+              # SNS SMS direct phone publish does not support resource-level ARN scoping.
+              Effect: Allow
+              Action:
+                - sns:Publish
+              Resource: '*'
+              Condition:
+                StringEquals:
+                  aws:RequestedRegion: !Ref AWS::Region
+      Events:
+        ApiCatchAll:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BaariHttpApi
+            Path: /{proxy+}
+            Method: ANY
+        ApiRoot:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BaariHttpApi
+            Path: /
+            Method: ANY
+
+  # Pulse SQS Worker Lambda (partial batch failure reporting)
+  PulseWorkerFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: node22
+        Format: esm
+        OutExtension:
+          - .js=.mjs
+        Sourcemap: true
+        EntryPoints:
+          - api/src/pulseWorker.ts
+    Properties:
+      CodeUri: .
+      Handler: pulseWorker.handler
+      Timeout: 20
+      ReservedConcurrentExecutions: 1
+      Description: Baari Pulse SQS batch processor
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref BaariTable
+      Events:
+        PulseQueueEvent:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt PulseReportsQueue.Arn
+            BatchSize: 10
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+
+  # Passport / Visit Journey callback & stage worker Lambda
+  PassportWorkerFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: node22
+        Format: esm
+        OutExtension:
+          - .js=.mjs
+        Sourcemap: true
+        EntryPoints:
+          - api/src/passportWorker.ts
+    Properties:
+      CodeUri: .
+      Handler: passportWorker.handler
+      Timeout: 15
+      ReservedConcurrentExecutions: 1
+      Description: Baari Visit Journey Step Functions task worker
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref BaariTable
+
+  # Step Functions Standard Workflow for Visit Journey (<=20 transitions/visit)
+  VisitJourneyStateMachine:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      Name: !Sub baari-visit-journey-${StageName}
+      Type: STANDARD
+      DefinitionUri: infra/visit-journey.asl.json
+      DefinitionSubstitutions:
+        PassportWorkerArn: !GetAtt PassportWorkerFunction.Arn
+      Policies:
+        - LambdaInvokePolicy:
+            FunctionName: !Ref PassportWorkerFunction
+      Tags:
+        Project: Baari
+        Environment: !Ref StageName
+        Owner: team
+
+  # Combined Scheduler Lambda: Cold-night check + 15-min Pulse freshness check
+  SchedulerFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: node22
+        Format: esm
+        OutExtension:
+          - .js=.mjs
+        Sourcemap: true
+        EntryPoints:
+          - api/src/scheduler.ts
+    Properties:
+      CodeUri: .
+      Handler: scheduler.handler
+      Timeout: 30
+      ReservedConcurrentExecutions: 1
+      Description: Baari EventBridge cold-night & Pulse freshness Lambda
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref BaariTable
+        - Statement:
+            - Sid: AllowSnsColdAdvisory
+              Effect: Allow
+              Action:
+                - sns:Publish
+              Resource: '*'
+              Condition:
+                StringEquals:
+                  aws:RequestedRegion: !Ref AWS::Region
+      Events:
+        ColdNightHourly:
+          Type: Schedule
+          Properties:
+            Name: !Sub baari-cold-night-${StageName}
+            Description: Open-Meteo check hourly 16:00-23:00 IST (8C threshold)
+            Schedule: cron(30 10-17 * * ? *)
+            Input: '{"mode":"cold-night"}'
+            Enabled: true
+        PulseFreshness15m:
+          Type: Schedule
+          Properties:
+            Name: !Sub baari-pulse-freshness-${StageName}
+            Description: Marks stale Pulse observations and refreshes public snapshots every 15m
+            Schedule: rate(15 minutes)
+            Input: '{"mode":"pulse-freshness"}'
+            Enabled: true
+
+Outputs:
+  ApiUrl:
+    Value: !Sub 'https://${BaariHttpApi}.execute-api.${AWS::Region}.amazonaws.com'
+  TableName:
+    Value: !Ref BaariTable
+  DocumentsBucketName:
+    Value: !Ref BaariDocumentsBucket
+  PulseQueueUrl:
+    Value: !Ref PulseReportsQueue
+  PulseDlqUrl:
+    Value: !Ref PulseReportsDLQ
+  VisitJourneyArn:
+    Value: !Ref VisitJourneyStateMachine

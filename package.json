@@ -1,0 +1,47 @@
+{
+  "name": "baari",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Baari — Hold your place in line without standing in it.",
+  "type": "module",
+  "workspaces": [
+    "web",
+    "api"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=web",
+    "dev:lan": "node scripts/dev-lan.mjs",
+    "dev:api": "npm run dev --workspace=api",
+    "api:dev": "npm run dev --workspace=api",
+    "build": "npm run build --workspace=api && npm run build --workspace=web",
+    "build:api": "npm run build --workspace=api",
+    "build:web": "npm run build --workspace=web",
+    "lint": "eslint .",
+    "typecheck": "npm run typecheck --workspace=api && npm run typecheck --workspace=web",
+    "test": "npm run test --workspace=api && npm run test --workspace=web",
+    "test:watch": "npm run test:watch --workspace=web",
+    "size": "node scripts/check-bundle.mjs",
+    "e2e": "playwright test",
+    "a11y": "node scripts/run-a11y.mjs",
+    "lighthouse": "node scripts/run-lighthouse.mjs"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@eslint/js": "^9.22.0",
+    "@playwright/test": "^1.66.1",
+    "@types/pngjs": "^6.0.5",
+    "@vitest/coverage-v8": "^3.2.7",
+    "eslint": "^9.22.0",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "eslint-plugin-react-refresh": "^0.4.19",
+    "globals": "^16.0.0",
+    "jsqr": "^1.4.0",
+    "lighthouse": "^13.9.1",
+    "pngjs": "^7.0.0",
+    "typescript": "^5.8.2",
+    "typescript-eslint": "^8.26.1"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}
