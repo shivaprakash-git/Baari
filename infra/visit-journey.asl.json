@@ -1,0 +1,173 @@
+{
+  "Comment": "Baari 3.0 Visit Journey / Hospital Visit Passport (Standard Workflow, max <= 20 transitions/visit, 48h max retention).",
+  "StartAt": "ValidateVisit",
+  "TimeoutSeconds": 172800,
+  "States": {
+    "ValidateVisit": {
+      "Type": "Task",
+      "Resource": "${PassportWorkerArn}",
+      "Parameters": {
+        "action": "VALIDATE",
+        "visitId.$": "$.visitId",
+        "hospitalId.$": "$.hospitalId",
+        "applicableStages.$": "$.applicableStages"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": ["States.TaskFailed"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 2,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "MarkFailedOrExpired"
+        }
+      ],
+      "ResultPath": "$.validation",
+      "Next": "WaitRegistrationConfirm"
+    },
+    "WaitRegistrationConfirm": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken",
+      "TimeoutSeconds": 86400,
+      "Parameters": {
+        "FunctionName": "${PassportWorkerArn}",
+        "Payload": {
+          "action": "AWAIT_STAGE",
+          "stage": "REGISTRATION",
+          "visitId.$": "$.visitId",
+          "hospitalId.$": "$.hospitalId",
+          "taskToken.$": "$$.Task.Token"
+        }
+      },
+      "Catch": [
+        {
+          "ErrorEquals": ["States.Timeout"],
+          "ResultPath": "$.error",
+          "Next": "MarkFailedOrExpired"
+        }
+      ],
+      "ResultPath": "$.registration",
+      "Next": "WaitConsultationConfirm"
+    },
+    "WaitConsultationConfirm": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken",
+      "TimeoutSeconds": 86400,
+      "Parameters": {
+        "FunctionName": "${PassportWorkerArn}",
+        "Payload": {
+          "action": "AWAIT_STAGE",
+          "stage": "CONSULTATION",
+          "visitId.$": "$.visitId",
+          "hospitalId.$": "$.hospitalId",
+          "taskToken.$": "$$.Task.Token"
+        }
+      },
+      "Catch": [
+        {
+          "ErrorEquals": ["States.Timeout"],
+          "ResultPath": "$.error",
+          "Next": "MarkFailedOrExpired"
+        }
+      ],
+      "ResultPath": "$.consultation",
+      "Next": "CheckOptionalLab"
+    },
+    "CheckOptionalLab": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.needsLab",
+          "BooleanEquals": true,
+          "Next": "WaitLabConfirm"
+        }
+      ],
+      "Default": "CheckOptionalPharmacy"
+    },
+    "WaitLabConfirm": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken",
+      "TimeoutSeconds": 43200,
+      "Parameters": {
+        "FunctionName": "${PassportWorkerArn}",
+        "Payload": {
+          "action": "AWAIT_STAGE",
+          "stage": "LAB",
+          "visitId.$": "$.visitId",
+          "hospitalId.$": "$.hospitalId",
+          "taskToken.$": "$$.Task.Token"
+        }
+      },
+      "Catch": [
+        {
+          "ErrorEquals": ["States.Timeout"],
+          "ResultPath": "$.error",
+          "Next": "MarkFailedOrExpired"
+        }
+      ],
+      "ResultPath": "$.lab",
+      "Next": "CheckOptionalPharmacy"
+    },
+    "CheckOptionalPharmacy": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.needsPharmacy",
+          "BooleanEquals": true,
+          "Next": "WaitPharmacyConfirm"
+        }
+      ],
+      "Default": "CompleteVisit"
+    },
+    "WaitPharmacyConfirm": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken",
+      "TimeoutSeconds": 43200,
+      "Parameters": {
+        "FunctionName": "${PassportWorkerArn}",
+        "Payload": {
+          "action": "AWAIT_STAGE",
+          "stage": "PHARMACY",
+          "visitId.$": "$.visitId",
+          "hospitalId.$": "$.hospitalId",
+          "taskToken.$": "$$.Task.Token"
+        }
+      },
+      "Catch": [
+        {
+          "ErrorEquals": ["States.Timeout"],
+          "ResultPath": "$.error",
+          "Next": "MarkFailedOrExpired"
+        }
+      ],
+      "ResultPath": "$.pharmacy",
+      "Next": "CompleteVisit"
+    },
+    "CompleteVisit": {
+      "Type": "Task",
+      "Resource": "${PassportWorkerArn}",
+      "Parameters": {
+        "action": "COMPLETE",
+        "visitId.$": "$.visitId",
+        "hospitalId.$": "$.hospitalId"
+      },
+      "End": true
+    },
+    "MarkFailedOrExpired": {
+      "Type": "Task",
+      "Resource": "${PassportWorkerArn}",
+      "Parameters": {
+        "action": "EXPIRE_OR_FAIL",
+        "visitId.$": "$.visitId",
+        "hospitalId.$": "$.hospitalId",
+        "error.$": "$.error"
+      },
+      "End": true
+    }
+  }
+}
