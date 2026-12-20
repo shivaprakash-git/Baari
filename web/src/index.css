@@ -1,0 +1,297 @@
+@import "tailwindcss";
+
+/*
+ * Baari Design System — Clean, trustworthy, healthcare-grade.
+ * Primary: Deep Teal (#0F766E light / #2DD4BF dark).
+ * Warm Amber reserved strictly for small highlights & the Get-Ready pulse.
+ * Every text/background pair verified for WCAG AA (>= 4.5:1 text, >= 3:1 UI).
+ */
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+:root {
+  color-scheme: light;
+
+  /* Core surfaces & ink */
+  --color-bg: #F6F8FB;
+  --color-surface: #FFFFFF;
+  --color-surface-sunken: #EEF2F6;
+  --color-border: #E2E8F0;
+  --color-border-strong: #CBD5E1;
+  --color-text: #0F172A;
+  --color-text-muted: #475569;
+
+  /* Primary: Deep Teal (#FFFFFF on #0F766E = 5.47:1 AA) */
+  --color-accent: #0F766E;
+  --color-accent-hover: #115E59;
+  --color-accent-ink: #FFFFFF;
+  --color-accent-soft: #F0FDFA;
+  --color-accent-soft-ink: #115E59;
+  --color-accent-ring: #0D9488;
+
+  /* Warm accent (small highlights & cold-night / get-ready pulse ONLY) */
+  --color-warm: #D97706;
+  --color-warm-soft: #FEF3C7;
+  --color-warm-ink: #92400E;
+
+  /* Status: Waiting (Blue) */
+  --status-waiting-bg: #EFF6FF;
+  --status-waiting-border: #2563EB;
+  --status-waiting-ink: #1D4ED8;
+
+  /* Status: Get Ready (Amber) */
+  --status-get-ready-bg: #FEF3C7;
+  --status-get-ready-border: #D97706;
+  --status-get-ready-ink: #92400E;
+
+  /* Status: Your Turn (Green) */
+  --status-your-turn-bg: #DCFCE7;
+  --status-your-turn-border: #16A34A;
+  --status-your-turn-ink: #166534;
+
+  /* Status: Missed (Red) */
+  --status-missed-bg: #FEE2E2;
+  --status-missed-border: #DC2626;
+  --status-missed-ink: #991B1B;
+
+  /* Status: Closed / Paused / Done (Slate) */
+  --status-served-bg: #F1F5F9;
+  --status-served-border: #64748B;
+  --status-served-ink: #334155;
+  --status-paused-bg: #F1F5F9;
+  --status-paused-border: #64748B;
+  --status-paused-ink: #334155;
+  --status-closed-bg: #F1F5F9;
+  --status-closed-border: #64748B;
+  --status-closed-ink: #334155;
+
+  /* Destructive button */
+  --color-danger: #B91C1C;
+  --color-danger-hover: #991B1B;
+  --color-danger-ink: #FFFFFF;
+
+  /* Depth & radii */
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 16px rgba(15, 23, 42, 0.05);
+  --shadow-raised: 0 10px 30px rgba(15, 23, 42, 0.12);
+  --shadow-toast: 0 10px 28px rgba(15, 23, 42, 0.24);
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+  --radius-pill: 9999px;
+
+  /* Display token numeral scale */
+  --text-giant: clamp(4.5rem, 32vw, 7.5rem);
+
+  /* System-first Devanagari-friendly font stack */
+  --font-sans: "Noto Sans Devanagari", "Mukta", system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+}
+
+:root[data-theme="dark"],
+:root.dark,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --color-bg: #0B1220;
+  --color-surface: #111A2E;
+  --color-surface-sunken: #0D1526;
+  --color-border: #1E293B;
+  --color-border-strong: #334155;
+  --color-text: #F1F5F9;
+  --color-text-muted: #94A3B8;
+
+  /* Primary Teal on dark (#042F2E on #2DD4BF = 9.4:1 AAA) */
+  --color-accent: #2DD4BF;
+  --color-accent-hover: #5EEAD4;
+  --color-accent-ink: #042F2E;
+  --color-accent-soft: #0C2E2C;
+  --color-accent-soft-ink: #99F6E4;
+  --color-accent-ring: #5EEAD4;
+
+  --color-warm: #FBBF24;
+  --color-warm-soft: #2D2108;
+  --color-warm-ink: #FDE68A;
+
+  /* Status: Waiting */
+  --status-waiting-bg: #122344;
+  --status-waiting-border: #60A5FA;
+  --status-waiting-ink: #BFDBFE;
+
+  /* Status: Get Ready */
+  --status-get-ready-bg: #2D2108;
+  --status-get-ready-border: #FBBF24;
+  --status-get-ready-ink: #FDE68A;
+
+  /* Status: Your Turn */
+  --status-your-turn-bg: #092819;
+  --status-your-turn-border: #4ADE80;
+  --status-your-turn-ink: #BBF7D0;
+
+  /* Status: Missed */
+  --status-missed-bg: #321318;
+  --status-missed-border: #F87171;
+  --status-missed-ink: #FECACA;
+
+  /* Status: Closed / Paused / Done */
+  --status-served-bg: #1E293B;
+  --status-served-border: #64748B;
+  --status-served-ink: #E2E8F0;
+  --status-paused-bg: #1E293B;
+  --status-paused-border: #64748B;
+  --status-paused-ink: #E2E8F0;
+  --status-closed-bg: #1E293B;
+  --status-closed-border: #64748B;
+  --status-closed-ink: #E2E8F0;
+
+  --color-danger: #DC2626;
+  --color-danger-hover: #B91C1C;
+  --color-danger-ink: #FFFFFF;
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 6px 20px rgba(0, 0, 0, 0.25);
+  --shadow-raised: 0 12px 32px rgba(0, 0, 0, 0.5);
+  --shadow-toast: 0 10px 28px rgba(0, 0, 0, 0.6);
+}
+
+@theme inline {
+  --color-bg: var(--color-bg);
+  --color-surface: var(--color-surface);
+  --color-surface-sunken: var(--color-surface-sunken);
+  --color-border: var(--color-border);
+  --color-border-strong: var(--color-border-strong);
+  --color-text: var(--color-text);
+  --color-text-muted: var(--color-text-muted);
+  --color-accent: var(--color-accent);
+  --color-accent-hover: var(--color-accent-hover);
+  --color-accent-ink: var(--color-accent-ink);
+  --color-accent-soft: var(--color-accent-soft);
+  --color-accent-soft-ink: var(--color-accent-soft-ink);
+  --color-warm: var(--color-warm);
+  --color-warm-soft: var(--color-warm-soft);
+  --color-warm-ink: var(--color-warm-ink);
+  --color-danger: var(--color-danger);
+  --color-danger-hover: var(--color-danger-hover);
+  --color-danger-ink: var(--color-danger-ink);
+  --font-sans: var(--font-sans);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--color-bg);
+    color: var(--color-text);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100svh;
+    background-color: var(--color-bg);
+    color: var(--color-text);
+    line-height: 1.5;
+  }
+
+  html[lang="hi"] body {
+    line-height: 1.65;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--color-accent-ring);
+    outline-offset: 2px;
+  }
+}
+
+.baari-big-number {
+  font-size: var(--text-giant);
+  line-height: 0.94;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums lining-nums;
+  font-weight: 800;
+}
+
+@keyframes baari-shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.baari-skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--color-surface-sunken) 25%,
+    var(--color-border) 50%,
+    var(--color-surface-sunken) 75%
+  );
+  background-size: 200% 100%;
+  animation: baari-shimmer 1.6s ease-in-out infinite;
+}
+
+@keyframes baari-tick {
+  0% { transform: scale(0.94) translateY(5px); opacity: 0.65; }
+  65% { transform: scale(1.03) translateY(-1px); opacity: 1; }
+  100% { transform: scale(1) translateY(0); opacity: 1; }
+}
+
+.baari-tick {
+  animation: baari-tick 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes baari-state-in {
+  0% { opacity: 0.55; transform: translateY(6px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+.baari-state-in {
+  animation: baari-state-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes baari-pulse-dot {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.35); opacity: 0.65; }
+}
+
+.baari-pulse-dot {
+  animation: baari-pulse-dot 1.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* A4 high-contrast B/W-safe print stylesheet */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+
+  html, body {
+    background: #FFFFFF !important;
+    color: #000000 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  header, footer, .no-print {
+    display: none !important;
+  }
+
+  main {
+    padding: 0 !important;
+    max-width: 100% !important;
+  }
+
+  .baari-poster-sheet {
+    border: 2px solid #000000 !important;
+    box-shadow: none !important;
+    background: #FFFFFF !important;
+    color: #000000 !important;
+    padding: 14mm !important;
+    page-break-inside: avoid;
+  }
+}
